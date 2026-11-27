@@ -39,6 +39,9 @@ button,input,select{font:inherit;color:inherit}
 header.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-block:20px 4px}
 .brand{font-family:var(--f-disp);font-weight:900;font-size:1.5rem;letter-spacing:.06em;color:var(--jade);margin:0}
 .brand small{display:block;font-family:var(--f-body);font-weight:500;font-size:.7rem;letter-spacing:.12em;color:var(--muted)}
+.hbtns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.err{color:var(--alert);background:var(--alert-soft);padding:10px 14px;border-radius:10px;font-weight:700;margin:0}
+.who-line{font-size:.85rem;color:var(--muted);margin:0}
 .fontbtn{border:2px solid var(--line);background:var(--surface);border-radius:999px;padding:6px 16px;font-weight:700;cursor:pointer;min-height:48px}
 .fontbtn b{font-size:1.15em}
 h2{font-family:var(--f-disp);font-size:1.45rem;margin:0;text-wrap:balance;line-height:1.3}
@@ -125,7 +128,7 @@ nav.tabs a.sosTab[aria-current="page"]{background:var(--alert-soft)}
 <div class="wrap">
   <header class="top">
     <h1 class="brand">樂齡日常<small>銀髮健康生活小幫手</small></h1>
-    <button class="fontbtn" id="fontBtn" type="button" aria-pressed="false">字 <b>大</b></button>
+    <div class="hbtns"><button class="fontbtn" id="fontBtn" type="button" aria-pressed="false">字 <b>大</b></button><button class="fontbtn" id="userBtn" type="button" hidden>登出</button></div>
   </header>
   <main id="view"></main>
 </div>
@@ -142,16 +145,17 @@ nav.tabs a.sosTab[aria-current="page"]{background:var(--alert-soft)}
 
 <script>
 (function(){
-const KEY='lingri-v1';
+const KEY='lingri-v2';
 const pad=n=>String(n).padStart(2,'0');
 const todayKey=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
 const uid=()=>Math.random().toString(36).slice(2,9);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
+const DEMO_CARD='000000000001';
 function sample(){
   const now=Date.now(),day=864e5,bp=[[128,82,72],[134,85,75],[126,80,70],[138,88,78],[131,83,74],[124,78,69],[129,81,71]];
   return {
-    name:'王奶奶', big:false, example:true,
+    name:'王奶奶', demo:true,
     meds:[
       {id:uid(),name:'降血壓藥（脈優）',dose:'1 顆・飯後',times:['08:00']},
       {id:uid(),name:'鈣片',dose:'1 顆・早晚',times:['08:00','20:00']},
@@ -165,21 +169,37 @@ function sample(){
     ]
   };
 }
-let S;
-try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
-if(!S||!S.meds)S=sample();
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+/* DB = { big, cur, profiles: { [卡號雜湊]: 個人資料 } }；健保卡號只存雜湊，不存原始號碼 */
+let DB;
+try{DB=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(!DB||!DB.profiles)DB={big:false,cur:null,profiles:{}};
+let S=DB.cur&&DB.profiles[DB.cur]||null;
+function save(){try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){}}
+function newProfile(name){return {name,demo:false,meds:[],taken:{},bp:[],contacts:[]}}
+async function cardHash(card){
+  const txt='lingri:'+card;
+  try{const buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(txt));return [...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('')}
+  catch(e){let h=2166136261;for(const c of txt){h^=c.charCodeAt(0);h=Math.imul(h,16777619)>>>0}return 'f'+h.toString(16)}
+}
+function login(h){DB.cur=h;S=DB.profiles[h];save();location.hash='today';render()}
+function logout(){DB.cur=null;S=null;save();location.hash='';render();toast('已登出')}
 
 const root=document.documentElement;
 const fontBtn=document.getElementById('fontBtn');
-function applyFont(){root.classList.toggle('big',!!S.big);fontBtn.setAttribute('aria-pressed',S.big?'true':'false');fontBtn.innerHTML=S.big?'字 <b>標準</b>':'字 <b>放大</b>'}
-fontBtn.onclick=()=>{S.big=!S.big;save();applyFont()};
+const userBtn=document.getElementById('userBtn');
+function applyFont(){root.classList.toggle('big',!!DB.big);fontBtn.setAttribute('aria-pressed',DB.big?'true':'false');fontBtn.innerHTML=DB.big?'字 <b>標準</b>':'字 <b>放大</b>'}
+fontBtn.onclick=()=>{DB.big=!DB.big;save();applyFont()};
+userBtn.onclick=logout;
 applyFont();
 
 let toastT;
 function toast(msg){let t=document.querySelector('.toast');if(!t){t=document.createElement('div');t.className='toast';t.setAttribute('role','status');document.body.appendChild(t)}t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,2200)}
 
-function exampleNote(){return S.example?`<div class="note">目前顯示的是<b>示範資料</b>。新增或刪除任一筆後，就會變成您自己的紀錄，只存在這台裝置上。 <button class="btn ghost" style="min-height:44px;margin-top:8px" data-act="clearAll">清空示範資料</button></div>`:''}
+function exampleNote(){
+  if(S.demo)return `<div class="note">您正在使用<b>示範帳號</b>（王奶奶）。要記錄自己的資料，請按右上角「登出」，再用自己的姓名和健保卡號進入。 <button class="btn ghost" style="min-height:44px;margin-top:8px" data-act="resetDemo">重設示範資料</button></div>`;
+  if(!S.meds.length&&!S.bp.length)return `<div class="note"><b>第一次使用嗎？</b>請先到「用藥」新增您要吃的藥，到「血壓」輸入最近一次量的血壓，到「求助」加上家人電話。之後只要用同樣的姓名和健保卡號進來，就會看到這些資料。</div>`;
+  return '';
+}
 
 function doses(){
   const k=todayKey(),tk=S.taken[k]||{},out=[];
@@ -222,6 +242,21 @@ function chart(){
   <div class="row mini"><span><b style="color:var(--jade)">●</b> 收縮壓（上面的數字）</span><span><b style="color:var(--sun)">●</b> 舒張壓（下面的數字）</span></div>`;
 }
 
+function loginView(){
+  return `<section class="card hello"><h2>歡迎使用樂齡日常</h2>
+    <p class="sub">輸入您的姓名和健保卡號，就會看到您要吃的藥和上一次量的血壓。</p></section>
+  <form class="card" id="loginForm" novalidate>
+    <label for="lName">姓名<input id="lName" required maxlength="12" autocomplete="name" placeholder="例如：陳美玉"></label>
+    <label for="lCard">健保卡號<span class="mini" style="font-weight:400">卡片正面照片下方的 12 位數字</span><input id="lCard" inputmode="numeric" maxlength="16" autocomplete="off" placeholder="0000 0000 0000"></label>
+    <p class="err" id="lErr" role="alert" hidden></p>
+    <button class="btn" type="submit">進入</button>
+    <p class="mini" style="margin:0">隱私說明：健保卡號只在這台裝置上轉成無法還原的代碼，用來找出您的資料，不會上傳，也不保存原始號碼。資料只存在這台裝置，換手機需要重新建立。</p>
+  </form>
+  <section class="card"><h3>先試用看看</h3>
+    <p class="sub">示範帳號：姓名「王奶奶」，健保卡號「0000 0000 0001」</p>
+    <button class="btn ghost" type="button" data-act="demo">用示範帳號進入</button>
+  </section>`;
+}
 const views={
 today(){
   const d=new Date(),wk='日一二三四五六'[d.getDay()],h=d.getHours();
@@ -229,7 +264,7 @@ today(){
   const ds=doses(),done=ds.filter(x=>x.done).length,pct=ds.length?Math.round(done/ds.length*100):0;
   const last=S.bp[S.bp.length-1];
   let bpBox='<p class="sub">還沒有血壓紀錄。</p>';
-  if(last){const[c,t]=bpStatus(last.s,last.d);bpBox=`<div class="bp"><span class="v">${last.s}/${last.d}</span><span class="u">mmHg・脈搏 ${last.p}</span></div><div><span class="status ${c}">${t}</span></div><p class="mini">${fmtD(last.t)} ${fmtT(last.t)} 量測</p>`}
+  if(last){const[c,t]=bpStatus(last.s,last.d);bpBox=`<div class="bp"><span class="v">${last.s}/${last.d}</span><span class="u">mmHg${last.p?"・脈搏 "+last.p:""}</span></div><div><span class="status ${c}">${t}</span></div><p class="mini">${fmtD(last.t)} ${fmtT(last.t)} 量測</p>`}
   return `<section class="card hello">
     <h2>${hi}，${esc(S.name)}</h2>
     <div class="datebig"><span class="d">${d.getMonth()+1}月${d.getDate()}日</span><span style="font-size:1.2rem;font-weight:700">星期${wk}</span></div>
@@ -301,9 +336,6 @@ sos(){
       <label for="cPhone">電話<input id="cPhone" type="tel" required maxlength="20" placeholder="0912-345-678"></label>
       <button class="btn" type="submit">新增聯絡人</button>
     </form>
-  </section>
-  <section class="card"><h3>我的基本資料</h3>
-    <form id="nameForm" class="row" style="align-items:flex-end"><label for="uName">怎麼稱呼您<input id="uName" maxlength="12" value="${esc(S.name)}"></label><button class="btn ghost" type="submit" style="flex:0 0 auto">更新</button></form>
   </section>`;
 },
 care(){
@@ -334,13 +366,16 @@ function callHTML(num,name,desc,id){
 let pendingDel=null;
 const view=document.getElementById('view');
 function render(){
+  const nav=document.querySelector('nav.tabs');
+  nav.hidden=!S;userBtn.hidden=!S;
+  if(!S){view.innerHTML=`<div style="display:flex;flex-direction:column;gap:20px;padding-block:12px">${loginView()}</div>`;bindForms();return}
   let v=(location.hash||'').slice(1);if(!views[v])v='today';
-  view.innerHTML=`<div style="display:flex;flex-direction:column;gap:20px;padding-block:12px">${views[v]()}</div>`;
+  view.innerHTML=`<div style="display:flex;flex-direction:column;gap:20px;padding-block:12px"><p class="who-line">目前使用者：<b>${esc(S.name)}</b>${S.demo?'（示範）':''}</p>${views[v]()}</div>`;
   document.querySelectorAll('nav.tabs a').forEach(a=>a.dataset.v===v?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   if(v==='care')document.getElementById('tip').textContent=TIPS[new Date().getDate()%TIPS.length];
   bindForms();
 }
-function ownData(){if(S.example){S.example=false}}
+function ownData(){}
 function bindForms(){
   const mf=document.getElementById('medForm');
   if(mf)mf.onsubmit=e=>{e.preventDefault();const t=[mf.mT1.value,mf.mT2.value].filter(Boolean);ownData();
@@ -351,8 +386,19 @@ function bindForms(){
     ownData();S.bp.push({id:uid(),t:Date.now(),s,d,p:+bf.bP.value||null});save();render();toast('已儲存：'+bpStatus(s,d)[1])};
   const cf=document.getElementById('ctForm');
   if(cf)cf.onsubmit=e=>{e.preventDefault();ownData();S.contacts.push({id:uid(),name:cf.cName.value.trim(),rel:cf.cRel.value.trim()||'聯絡人',phone:cf.cPhone.value.trim()});save();render();toast('已新增聯絡人')};
-  const nf=document.getElementById('nameForm');
-  if(nf)nf.onsubmit=e=>{e.preventDefault();S.name=nf.uName.value.trim()||'您';save();toast('已更新稱呼')};
+  const lf=document.getElementById('loginForm');
+  if(lf)lf.onsubmit=async e=>{e.preventDefault();
+    const name=lf.lName.value.trim(),card=lf.lCard.value.replace(/\D/g,''),err=document.getElementById('lErr');
+    const fail=m=>{err.textContent=m;err.hidden=false};
+    if(!name)return fail('請輸入姓名。');
+    if(card.length!==12)return fail('健保卡號要 12 位數字，目前是 '+card.length+' 位，請再對一次卡片。');
+    const h=await cardHash(card);
+    if(card===DEMO_CARD&&!DB.profiles[h])DB.profiles[h]=sample();
+    const p=DB.profiles[h];
+    if(p&&p.name!==name)return fail('這個健保卡號登記的姓名不一樣，請確認姓名有沒有打錯。');
+    if(!p){DB.profiles[h]=newProfile(name);login(h);toast('歡迎 '+name+'，已為您建立新紀錄')}
+    else{login(h);toast('歡迎回來，'+name)}
+  };
   const sb=document.getElementById('sosBtn');
   if(sb)sb.onclick=()=>{const p=document.getElementById('sosPanel');p.hidden=!p.hidden;sb.classList.toggle('on',!p.hidden);sb.setAttribute('aria-pressed',String(!p.hidden));sb.innerHTML=p.hidden?'求助<small>按一下</small>':'求助中<small>再按一下關閉</small>';if(!p.hidden)p.scrollIntoView({behavior:'smooth',block:'start'})};
 }
@@ -367,14 +413,15 @@ document.addEventListener('click',e=>{
     if(a==='delBp')S.bp=S.bp.filter(x=>x.id!==id);
     if(a==='delCt')S.contacts=S.contacts.filter(x=>x.id!==id);
     save();render();toast('已刪除')}
-  else if(a==='clearAll'){S={name:'您',big:S.big,example:false,meds:[],taken:{},bp:[],contacts:[]};save();render();toast('已清空，開始建立您的紀錄')}
+  else if(a==='demo'){cardHash(DEMO_CARD).then(h=>{if(!DB.profiles[h])DB.profiles[h]=sample();login(h);toast('已進入示範帳號')})}
+  else if(a==='resetDemo'){DB.profiles[DB.cur]=sample();S=DB.profiles[DB.cur];save();render();toast('示範資料已重設')}
   else if(a==='copy'){const n=b.dataset.n;const ok=()=>toast('已複製 '+n);
     try{navigator.clipboard.writeText(n).then(ok,()=>toast('請長按號碼複製'))}catch(err){toast('請長按號碼複製')}}
   else if(a==='tip'){const t=document.getElementById('tip');t.textContent=TIPS[(TIPS.indexOf(t.textContent)+1)%TIPS.length]}
 });
 window.addEventListener('hashchange',()=>{render();window.scrollTo(0,0)});
 render();
-setInterval(()=>{if(!document.querySelector('input:focus'))render()},60000);
+setInterval(()=>{if(S&&!document.querySelector('input:focus'))render()},60000);
 })();
 </script>
 </body>
